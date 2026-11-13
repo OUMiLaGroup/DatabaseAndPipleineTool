@@ -52,5 +52,10 @@ class Segment(Base):
         nullable=True,
     )
 
+    @property
+    def time_of_day(self) -> str | None:
+        """Majority day/night label for this segment: daytime, night_time, mixed, or None if not tagged yet."""
+        return ((self.segment_meta or {}).get("time_of_day") or {}).get("label")
+
     def __repr__(self):
         return f"Segment({self.route_id}, {self.segment_id}, {self.status})"

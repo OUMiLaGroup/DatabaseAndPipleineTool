@@ -9,6 +9,8 @@ import { useJobRunsForRoute } from "../hooks/useJobRunsForRoute";
 import { SEG_STATUS_CONFIG, DEFAULT_SEG_CFG } from "../utils/segmentStatusConfig";
 import { RouteDetailHeader } from "../components/route-detail/RouteDetailHeader";
 import { SegmentCard } from "../components/route-detail/SegmentCard";
+import { TIME_OF_DAY_LABELS } from "../utils/timeOfDay";
+import type { TimeOfDay } from "../api/types";
 import type { Segment } from "../api/types";
 type SegFilterStatus = SegmentStatus | "all";
 type SegSortKey = "index" | "status";
@@ -20,6 +22,8 @@ export default function RouteDetail() {
 
   const [statusFilter, setStatusFilter] = useState<SegFilterStatus>("all");
   const [sortBy, setSortBy] = useState<SegSortKey>("index");
+  // Day/night filter (S3 Ticket 2): all | daytime | night_time | mixed | untagged
+  const [timeFilter, setTimeFilter] = useState<string>("all");
 
   const { data: route, isLoading: routeLoading, error: routeError } = useRouteStatus(decodedRouteId || undefined);
 
@@ -57,13 +61,17 @@ const { data: allSegments = [], isLoading: segsLoading } = useQuery<Segment[]>({
 });
 
   const segments = useMemo(() => {
-    const filtered = allSegments.filter((s) => statusFilter === "all" || s.status === statusFilter);
+    const filtered = allSegments.filter((s) => {
+      if (statusFilter !== "all" && s.status !== statusFilter) return false;
+      if (timeFilter === "untagged") return s.timeOfDay === null;
+      return timeFilter === "all" || s.timeOfDay === timeFilter;
+    });
     return [...filtered].sort((a, b) => {
       if (sortBy === "index") return a.index - b.index;
       if (sortBy === "status") return a.status.localeCompare(b.status);
       return 0;
     });
-  }, [allSegments, statusFilter, sortBy]);
+  }, [allSegments, statusFilter, timeFilter, sortBy]);
 
   if (loading) {
     return (
@@ -119,6 +127,13 @@ const { data: allSegments = [], isLoading: segsLoading } = useQuery<Segment[]>({
           <option value="uploaded">Uploaded</option>
           <option value="failed">Failed</option>
         </select>
+        <select value={timeFilter} onChange={(e) => setTimeFilter(e.target.value)} aria-label="Filter segments by time of day" style={{ padding: "var(--space-2) var(--space-3)", border: "1px solid var(--border-subtle)", backgroundColor: "var(--bg-surface)", fontSize: "var(--text-sm)", color: "var(--text-primary)", outline: "none", cursor: "pointer" }}>
+          <option value="all">All Times of Day</option>
+          <option value="daytime">Daytime</option>
+          <option value="night_time">Night time</option>
+          <option value="mixed">Day + night</option>
+          <option value="untagged">Not tagged yet</option>
+        </select>
         <select
           value={sortBy}
           onChange={(e) => setSortBy(e.target.value as SegSortKey)}
@@ -132,6 +147,7 @@ const { data: allSegments = [], isLoading: segsLoading } = useQuery<Segment[]>({
       <div style={{ fontSize: "10px", color: "var(--text-muted)", textTransform: "uppercase", letterSpacing: "0.09em", fontWeight: 600, marginBottom: "var(--space-4)" }}>
         {segments.length} segment{segments.length !== 1 ? "s" : ""}
         {statusFilter !== "all" ? ` · ${(SEG_STATUS_CONFIG[statusFilter as SegmentStatus] ?? DEFAULT_SEG_CFG).label}` : ""}
+        {timeFilter !== "all" ? ` · ${timeFilter === "untagged" ? "Not tagged yet" : TIME_OF_DAY_LABELS[timeFilter as TimeOfDay]}` : ""}
       </div>
 
       {segments.length === 0 ? (
