@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useSyncExternalStore } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { listRoutes } from "../api/routes";
@@ -10,6 +10,7 @@ import { getStatusCfg } from "../utils/statusConfig";
 import { RouteCard } from "../components/route-dashboard/RouteCard";
 import { StatCard } from "../components/route-dashboard/StatCard";
 import { LiveDot } from "../components/route-dashboard/LiveDot";
+import { getConnectionStatus, subscribeToConnection } from "../utils/connectionStatus";
 import { ImportRouteButton } from "../components/route-dashboard/ImportRouteButton";
 import { createRoute } from "../api/routes";
 import { useQueryClient } from "@tanstack/react-query";
@@ -63,7 +64,10 @@ export default function RouteDashboard() {
   const jobRuns = jobRunsQuery.data ?? [];
   const loading = routesQuery.isLoading;
   const error = routesQuery.error ?? null;
-  const isPolling = routesQuery.isFetching || segmentsQuery.isFetching || jobRunsQuery.isFetching;
+  const isFetching = routesQuery.isFetching || segmentsQuery.isFetching || jobRunsQuery.isFetching;
+  // LIVE stays on while connected and auto-updating, instead of flashing only during each fetch
+  const connection = useSyncExternalStore(subscribeToConnection, getConnectionStatus);
+  const isLive = connection.state === "online" && routesQuery.isSuccess && !routesQuery.isError;
 
   // ── Computed per-route maps ─────────────────────────────────────────────────
 
@@ -142,7 +146,7 @@ export default function RouteDashboard() {
             Annotation pipeline overview
           </p>
         </div>
-        {isPolling && <LiveDot />}
+        {isLive && <LiveDot updating={isFetching} />}
       <ImportRouteButton
         onImport={async (routeId) => {
           try {
