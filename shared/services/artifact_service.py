@@ -18,6 +18,9 @@ class ArtifactService:
     async def get_artifact(self, artifact_id: UUID) -> Artifact | None:
         return await self._artifact_repository.get_by_id(artifact_id)
 
+    async def get_artifacts_by_ids(self, artifact_ids: list[UUID]) -> list[Artifact]:
+        return await self._artifact_repository.get_by_ids(artifact_ids)
+
     async def create_artifact(
         self,
         bucket: str,

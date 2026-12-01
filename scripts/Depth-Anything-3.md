@@ -5,6 +5,8 @@ It processes each image independently, stores float32 numerical depth maps in
 MinIO, and exports them alongside images and detection labels. No database
 migration is needed. Model weights download automatically on first use and are
 kept in the `mila_model_cache` Docker volume.
+See the [pipeline performance evaluation](../docs/pipeline-performance.md) for
+sample timings, resource use, and current bottlenecks.
 
 ## Using the dashboard
 

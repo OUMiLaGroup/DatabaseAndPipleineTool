@@ -14,6 +14,15 @@ class ArtifactRepository:
     async def get_by_id(self, artifact_id) -> Artifact | None:
         return await self._session.get(Artifact, artifact_id)
 
+    async def get_by_ids(self, artifact_ids: list[UUID]) -> list[Artifact]:
+        if not artifact_ids:
+            return []
+
+        result = await self._session.scalars(
+            select(Artifact).where(Artifact.artifact_id.in_(artifact_ids))
+        )
+        return list(result.all())
+
     async def list_all(self) -> list[Artifact]:
         stmt = select(Artifact).order_by(Artifact.created_at.desc())
         # order by created_at desc to get the most recent artifacts first

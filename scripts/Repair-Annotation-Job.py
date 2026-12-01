@@ -37,7 +37,25 @@ async def repair(args):
         await session.commit()
         for segment in pending:
             print(f'Retrying segment {segment.segment_id}; completed outputs preserved', flush=True)
-            await worker.process_job_segment_run(job_definition=definition, job_segment_run=segment, job_segment_run_service=runs, segment_service=segments, segment_artifact_download_service=segment_downloader, cvat_service=worker.CVATService(), minio_service=minio, artifact_service=artifacts, session=session)
+            error = await worker.process_job_segment_run(
+                job_run_num=segment.job_run_num,
+                job_def_id=segment.job_def_id,
+                route_id=segment.route_id,
+                camera=segment.camera,
+                segment_id=segment.segment_id,
+                job_type=definition.type,
+                implementation_key=definition.implementation_key,
+                config=definition.config,
+                job_segment_run_service=runs,
+                segment_service=segments,
+                segment_artifact_download_service=segment_downloader,
+                cvat_service=worker.CVATService(),
+                minio_service=minio,
+                artifact_service=artifacts,
+                session=session,
+            )
+            if error is not None:
+                print(f'Segment {segment.segment_id} failed: {error}', flush=True)
         incomplete = [s.segment_id for s in rows if s.status != worker.JobSegmentRunStatus.SUCCEEDED or s.artifact_id is None]
         if incomplete:
             await jobs.set_error(args.run, args.job, args.route, camera, f'Annotation still incomplete for segments {incomplete}. Check CVAT worker logs.')

@@ -20,6 +20,13 @@ class FrameArtifactService:
     ) -> list[FrameArtifact]:
         return await self._frame_artifact_repository.get_by_frame(frame_pk)
 
+    async def get_frame_artifacts_by_frames(
+        self,
+        frame_pks: list[int],
+        role: ArtifactRole,
+    ) -> list[FrameArtifact]:
+        return await self._frame_artifact_repository.get_by_frames(frame_pks, role)
+
     async def get_frame_artifact(
         self,
         frame_pk: int,

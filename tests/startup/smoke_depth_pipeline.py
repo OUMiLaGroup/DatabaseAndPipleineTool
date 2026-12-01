@@ -22,7 +22,7 @@ from services.minio_service import MinioService
 
 async def verify():
     storage = MinioService()
-    prefix = "v1/routes/db478799b6f9f210|0000000e--9ecd39f6bc/segment/0/front_regular/frames/"
+    prefix = "v1/routes/d34c14daa88a1e86|000000ca--7c5d326170/segment/0/front_regular/frames/"
     image = next(storage.minio_client.list_objects(storage.bucket_name, prefix=prefix))
     frame_id = int(Path(image.object_name).stem)
     row = SimpleNamespace(route_id=f"validation-depth-{uuid4()}", job_def_id=0, job_run_num=0,
@@ -50,11 +50,27 @@ async def verify():
                                        get_artifact=AsyncMock(side_effect=lambda artifact_id: artifacts[artifact_id]))
     segment_service = SimpleNamespace(get_segment=AsyncMock(return_value=SimpleNamespace()))
     runs = SimpleNamespace(set_status=AsyncMock(side_effect=set_status),
+                           get_job_segment_run=AsyncMock(return_value=row),
                            get_segments_by_job_run=AsyncMock(return_value=[row]))
     downloader = SimpleNamespace(download_segment_frames=AsyncMock(side_effect=download_segment_frames))
     try:
-        await worker.process_job_segment_run(definition, row, runs, downloader, segment_service,
-                                              artifact_service, None, storage, AsyncMock())
+        await worker.process_job_segment_run(
+            job_run_num=row.job_run_num,
+            job_def_id=row.job_def_id,
+            route_id=row.route_id,
+            camera=row.camera,
+            segment_id=row.segment_id,
+            job_type=definition.type,
+            implementation_key=definition.implementation_key,
+            config=definition.config,
+            job_segment_run_service=runs,
+            segment_service=segment_service,
+            segment_artifact_download_service=downloader,
+            artifact_service=artifact_service,
+            cvat_service=None,
+            minio_service=storage,
+            session=AsyncMock(),
+        )
         assert row.status == JobSegmentRunStatus.SUCCEEDED
         assert artifacts[row.artifact_id].kind == ArtifactKind.ZIP
         spec = importlib.util.spec_from_file_location("depth_export_worker", "/depth_export_main.py")

@@ -13,6 +13,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 from depth_config import DepthConfig
+from utilities.pipeline_metrics import measure_stage
 
 logger = logging.getLogger(__name__)
 SOURCE_REVISION = "3d835ec1a5802d64a8b8b15f817a1ab54809bfe4"
@@ -71,7 +72,12 @@ def create_depth_archive(image_dir: Path, output_path: Path, config: DepthConfig
     images = sorted(image_dir.glob("*.png"))
     if not images:
         raise ValueError(f"No images are available for depth estimation on {camera}.")
-    model, processor, device = _load_model(config.model_name, config.model_revision, config.device)
+    with measure_stage(logger, "depth.model_load"):
+        model, processor, device = _load_model(
+            config.model_name,
+            config.model_revision,
+            config.device,
+        )
     maps_dir = image_dir / "depth"
     maps_dir.mkdir(exist_ok=True)
     index = {"schema_version": 1, "kind": "monocular_depth", "model": config.model_name,

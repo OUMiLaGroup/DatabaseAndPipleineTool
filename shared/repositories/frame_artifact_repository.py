@@ -39,6 +39,22 @@ class FrameArtifactRepository:
         result = await self._session.scalars(stmt)
         return list(result.all())
 
+    async def get_by_frames(
+        self,
+        frame_pks: list[int],
+        role: ArtifactRole,
+    ) -> list[FrameArtifact]:
+        if not frame_pks:
+            return []
+
+        stmt = (
+            select(FrameArtifact)
+            .where(FrameArtifact.frame_pk.in_(frame_pks))
+            .where(FrameArtifact.role == role)
+        )
+        result = await self._session.scalars(stmt)
+        return list(result.all())
+
     async def create(
         self,
         frame_pk: int,

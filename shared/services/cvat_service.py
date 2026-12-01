@@ -18,6 +18,7 @@ from services.job_run_service import JobRunService
 from services.job_segment_run_import_service import JobSegmentRunImportService
 from utilities.cvat_utilities import create_cvat_client, labels_to_patched_requests, extract_ids_to_labels_for_coco_annotation_file
 from utilities.file_utilities import does_dir_exist, get_pngs_in_directory
+from utilities.pipeline_metrics import measure_stage
 
 logger = logging.getLogger(__name__)
 
@@ -106,13 +107,18 @@ class CVATService:
         )
         logger.info(f"Creating cvat task with name {str(segment_dir)}")
 
-        task = self.cvat_client.tasks.create_from_data(
-            spec=task_spec, # type: ignore
-            resource_type=ResourceType.LOCAL,
-            resources=images,
-            # Avoid large image chunks in Redis; prepare small chunks on disk.
-            data_params={'use_cache': False, 'chunk_size': 16},
-        )
+        with measure_stage(
+            logger,
+            "cvat.task_upload",
+            image_count=len(images),
+        ):
+            task = self.cvat_client.tasks.create_from_data(
+                spec=task_spec, # type: ignore
+                resource_type=ResourceType.LOCAL,
+                resources=images,
+                # Avoid large image chunks in Redis; prepare small chunks on disk.
+                data_params={'use_cache': False, 'chunk_size': 16},
+            )
 
         logger.info(f"Tak created with id {task.id}")
         return task.id
@@ -169,21 +175,22 @@ class CVATService:
         zip_path = output_dir / f"task_{task_id}.zip"
         out_path = output_dir / f"task_{task_id}.json"
 
-        task = self.cvat_client.tasks.retrieve(obj_id=task_id)
-        task.export_dataset(
-            format_name="COCO 1.0",
-            filename=zip_path,
-            include_images=False
-        )
+        with measure_stage(logger, "cvat.annotation_export", task_id=task_id):
+            task = self.cvat_client.tasks.retrieve(obj_id=task_id)
+            task.export_dataset(
+                format_name="COCO 1.0",
+                filename=zip_path,
+                include_images=False
+            )
 
-        with zipfile.ZipFile(zip_path, "r") as zip_file:
-            coco_files = [file for file in zip_file.namelist() if file.endswith(".json")]
-            if not coco_files:
-                raise FileNotFoundError(f"No coco files found in {zip_path} when exporting task {task_id}")
+            with zipfile.ZipFile(zip_path, "r") as zip_file:
+                coco_files = [file for file in zip_file.namelist() if file.endswith(".json")]
+                if not coco_files:
+                    raise FileNotFoundError(f"No coco files found in {zip_path} when exporting task {task_id}")
 
-            with zip_file.open(coco_files[0]) as src, open(out_path, "wb") as dst:
-                dst.write(src.read())
-        os.remove(zip_path)
+                with zip_file.open(coco_files[0]) as src, open(out_path, "wb") as dst:
+                    dst.write(src.read())
+            os.remove(zip_path)
         return out_path
 
     def get_detections_for_segment(self, segment_dir: Path, cvat_function: ICVATDetection, output_dir: Path) -> Path:
@@ -193,23 +200,25 @@ class CVATService:
         if not does_dir_exist(dir=segment_dir):
             raise RuntimeError(f"Directory {segment_dir} does not exist.")
 
-        self.wait_for_cvat()
+        with measure_stage(logger, "cvat.wait_until_ready"):
+            self.wait_for_cvat()
         task_id = self.create_new_task_for_img_dir(
             segment_dir=segment_dir,
             cvat_function=cvat_function
         )
-        self.annotate_task(
-            task_id=task_id,
-            cvat_function=cvat_function
-        )
+        with measure_stage(logger, "object_detection_and_annotation", task_id=task_id):
+            self.annotate_task(
+                task_id=task_id,
+                cvat_function=cvat_function
+            )
 
         output_file = self.export_task_coco(
             task_id=task_id,
             output_dir=output_dir
         )
 
-
-        self.delete_task(task_id=task_id)
+        with measure_stage(logger, "cvat.task_cleanup", task_id=task_id):
+            self.delete_task(task_id=task_id)
 
         return output_file
 

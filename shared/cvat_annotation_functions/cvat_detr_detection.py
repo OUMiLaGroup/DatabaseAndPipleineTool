@@ -56,7 +56,7 @@ class CVATDetrDetection(ICVATDetection[DetrDetectionConfig]):
     ) -> list[models.LabeledShapeRequest]:
         conf_threshold = context.conf_threshold or 0.5
 
-        with torch.no_grad():
+        with torch.inference_mode():
             inputs = self.processor(images=[image], return_tensors="pt")
             outputs = self.model(**inputs)
             target_sizes = torch.tensor([[image.size[1], image.size[0]]]) # type: ignore

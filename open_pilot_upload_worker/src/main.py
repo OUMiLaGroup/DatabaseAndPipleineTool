@@ -36,6 +36,7 @@ from services.audit_service import (
 )
 from utilities.error_utilities import describe_exception, error_code_of, record_failure, summarize_segment_failures
 from utilities.logging_utilities import configure_logging
+from utilities.pipeline_metrics import measure_stage
 from services.errors import RouteNotFoundError
 
 POLL_INTERVAL_SECONDS = 2.0
@@ -118,22 +119,37 @@ async def upload_segment(
 
     for camera_view_folder_name in get_segment_camera_views(segment_path=segment_path):
         camera_view = folder_name_to_camera_type(folder_name=camera_view_folder_name)
-        for image_path in get_pngs_in_directory(dir=segment_path / camera_view_folder_name):
-            frame_number = int(image_path.name.split(".")[0])
-            await frame_uploader_service.create_frame(
-                segment=segment,
-                camera_view=camera_view,
-                frame_number=frame_number,
-                frame_path=image_path
-            )
-            await session.commit()
+        image_paths = get_pngs_in_directory(dir=segment_path / camera_view_folder_name)
+        with measure_stage(
+            logger,
+            "upload.frame_images",
+            route_id=segment.route_id,
+            segment_id=segment.segment_id,
+            camera=camera_view.value,
+            frame_count=len(image_paths),
+        ):
+            for image_path in image_paths:
+                frame_number = int(image_path.name.split(".")[0])
+                await frame_uploader_service.create_frame(
+                    segment=segment,
+                    camera_view=camera_view,
+                    frame_number=frame_number,
+                    frame_path=image_path
+                )
+                await session.commit()
 
     # upload logs
     log_path = segment_path / "logs.json"
-    log_upload_result = minio_service.put_segment_log(
-        segment=segment,
-        log_path=log_path
-    )
+    with measure_stage(
+        logger,
+        "upload.segment_log",
+        route_id=segment.route_id,
+        segment_id=segment.segment_id,
+    ):
+        log_upload_result = minio_service.put_segment_log(
+            segment=segment,
+            log_path=log_path
+        )
     log_artifact = await artifact_service.create_artifact(
         bucket=log_upload_result.bucket_name,
         object_key=log_upload_result.object_name,

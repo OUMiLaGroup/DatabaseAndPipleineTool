@@ -11,7 +11,7 @@ from cvat_annotation_functions.cvat_detection_loader import (
     load_builtin_cvat_detection_plugins,
 )
 from cvat_annotation_functions.cvat_detection_registry import build_cvat_detection_from_key
-from db.enums import ArtifactKind, JobSegmentRunStatus, JobStatus, JobType
+from db.enums import ArtifactKind, CameraType, JobSegmentRunStatus, JobStatus, JobType
 from depth_config import DepthConfig
 from db.models.job_definition import JobDefinition
 from db.models.job_run import JobRun
@@ -47,6 +47,7 @@ from services.audit_service import (
 )
 from utilities.error_utilities import describe_exception, error_code_of, record_failure, summarize_segment_failures
 from utilities.logging_utilities import configure_logging
+from utilities.pipeline_metrics import measure_stage
 from utilities.service_builder_utilities import (
     build_job_definition_service,
     build_job_run_service,
@@ -176,6 +177,7 @@ async def process_job_segment_run(
     route_id: str,
     camera: CameraType,
     segment_id: int,
+    job_type: JobType,
     implementation_key: str,
     config: dict | None,
     job_segment_run_service: JobSegmentRunService,
@@ -203,6 +205,7 @@ async def process_job_segment_run(
 
     unique_id = str(uuid4())
     segment_dir = DATA_DIR / unique_id
+    job_segment_run: JobSegmentRun | None = None
     try:
         await job_segment_run_service.set_status(**ids, status=JobSegmentRunStatus.RUNNING)
         await session.commit()
@@ -217,33 +220,65 @@ async def process_job_segment_run(
         if not segment:
             raise SegmentNotFoundError(route_id=route_id, segment_id=segment_id)
 
-        await segment_artifact_download_service.download_segment_frames(
-            segment=segment, dest_path=segment_dir, camera=camera
-        )
+        with measure_stage(
+            logger,
+            "frame_download",
+            route_id=route_id,
+            segment_id=segment_id,
+            camera=camera.value,
+        ):
+            await segment_artifact_download_service.download_segment_frames(
+                segment=segment, dest_path=segment_dir, camera=camera
+            )
 
         kind = ArtifactKind.JSON
-        if job_definition.type == JobType.DEPTH:
+        if job_type == JobType.DEPTH:
             from depth_estimation import create_depth_archive
-            if job_definition.implementation_key != "depth_anything_3":
+            if implementation_key != "depth_anything_3":
                 raise ValueError("Unsupported depth implementation; use depth_anything_3.")
-            segment_detection_file_path = create_depth_archive(
-                segment_dir, segment_dir / "depth-labels.zip",
-                DepthConfig.model_validate(job_definition.config),
-                camera=job_segment_run.camera.value, route_id=job_segment_run.route_id,
-                segment_id=job_segment_run.segment_id,
-            )
+            with measure_stage(
+                logger,
+                "depth_estimation",
+                route_id=route_id,
+                segment_id=segment_id,
+                camera=camera.value,
+            ):
+                segment_detection_file_path = create_depth_archive(
+                    segment_dir,
+                    segment_dir / "depth-labels.zip",
+                    DepthConfig.model_validate(config),
+                    camera=camera.value,
+                    route_id=route_id,
+                    segment_id=segment_id,
+                )
             kind = ArtifactKind.ZIP
         else:
             cvat_function = build_cvat_detection_from_key(
-                key=job_definition.implementation_key, config=job_definition.config,
+                key=implementation_key, config=config,
             )
-            segment_detection_file_path = cvat_service.get_detections_for_segment(
-                segment_dir=segment_dir, cvat_function=cvat_function, output_dir=segment_dir,
+            with measure_stage(
+                logger,
+                "object_detection_and_annotation",
+                route_id=route_id,
+                segment_id=segment_id,
+                camera=camera.value,
+            ):
+                segment_detection_file_path = cvat_service.get_detections_for_segment(
+                    segment_dir=segment_dir,
+                    cvat_function=cvat_function,
+                    output_dir=segment_dir,
+                )
+        with measure_stage(
+            logger,
+            "artifact_upload",
+            route_id=route_id,
+            segment_id=segment_id,
+            camera=camera.value,
+        ):
+            object_write_result = minio_service.put_job_segment_run_data(
+                job_segment_run=job_segment_run,
+                file_path=segment_detection_file_path
             )
-        object_write_result = minio_service.put_job_segment_run_data(
-            job_segment_run=job_segment_run,
-            file_path=segment_detection_file_path
-        )
 
         artifact = await artifact_service.create_artifact(
             bucket=minio_service.bucket_name,
@@ -259,18 +294,17 @@ async def process_job_segment_run(
         return None
 
     except Exception as e:
-        logging.exception("Failed to process job segment run %s", job_segment_run)
-        await job_segment_run_service.set_status(
-            job_run_num=job_segment_run.job_run_num,
-            job_def_id=job_segment_run.job_def_id,
-            route_id=job_segment_run.route_id,
-            segment_id=job_segment_run.segment_id,
-            camera=job_segment_run.camera,
-            status=JobSegmentRunStatus.FAILED,
-        )
-        await session.commit()
-        if job_definition.type == JobType.DEPTH:
-            raise RuntimeError(f"Depth segment {job_segment_run.segment_id} failed: {e}") from e
+        logger.exception("Failed to process %s: %s", label, e)
+        if job_segment_run is not None:
+            await job_segment_run_service.set_status(
+                **ids,
+                status=JobSegmentRunStatus.FAILED,
+                error=str(e),
+            )
+            await session.commit()
+        if job_type == JobType.DEPTH:
+            raise RuntimeError(f"Depth segment {segment_id} failed: {e}") from e
+        return str(e)
     finally:
         if segment_dir.exists():
             logger.info("Removing dir: %s", segment_dir)
@@ -289,10 +323,18 @@ async def _process_job_run(
     artifact_service: ArtifactService,
     session: AsyncSession,
 ):
-    logging.info(f"Processing job {job_run}")
+    logger.info("Processing job %s", job_run)
+    ids = dict(
+        job_run_num=job_run.job_run_num,
+        job_def_id=job_run.job_def_id,
+        route_id=job_run.route_id,
+        camera=job_run.camera,
+    )
     job_segment_runs = []
     try:
-        job_definition = await job_definition_service.get_job_definition(job_def_id=ids["job_def_id"])
+        job_definition = await job_definition_service.get_job_definition(
+            job_def_id=job_run.job_def_id
+        )
         if job_definition is None:
             raise ValueError(f"Could not find job definition {job_run.job_def_id}")
         if job_definition.type == JobType.DEPTH:
@@ -318,8 +360,9 @@ async def _process_job_run(
             error = await process_job_segment_run(
                 **ids,
                 segment_id=segment_id,
-                implementation_key=implementation_key,
-                config=config,
+                job_type=job_definition.type,
+                implementation_key=job_definition.implementation_key,
+                config=job_definition.config,
                 job_segment_run_service=job_segment_run_service,
                 segment_service=segment_service,
                 segment_artifact_download_service=segment_artifact_download_service,
@@ -328,17 +371,31 @@ async def _process_job_run(
                 artifact_service=artifact_service,
                 session=session,
             )
+            if error is not None:
+                failures[segment_id] = error
 
-        incomplete = [s.segment_id for s in job_segment_runs if s.status != JobSegmentRunStatus.SUCCEEDED or s.artifact_id is None]
+        incomplete = [
+            s.segment_id for s in job_segment_runs
+            if s.status != JobSegmentRunStatus.SUCCEEDED or s.artifact_id is None
+        ]
         if incomplete:
-            await job_run_service.set_error(
-                job_run_num=job_run.job_run_num, job_def_id=job_run.job_def_id,
-                route_id=job_run.route_id, camera=job_run.camera,
-                error=f"Annotation incomplete for segments {incomplete}. Export is unavailable until these segments are successfully processed. Completed annotations were preserved.",
+            error = (
+                f"Annotation incomplete for segments {incomplete}. "
+                "Export is unavailable until these segments are successfully processed. "
+                "Completed annotations were preserved."
             )
+            await job_run_service.set_error(**ids, error=error)
             await session.commit()
+            await _audit_job_run(
+                "job_run.finished",
+                OUTCOME_FAILURE,
+                ids,
+                message=error,
+                error_code="annotation_incomplete",
+                stats={"failed_segments": sorted(failures)},
+            )
             return
-        logging.info(f"Processing job suceeded: {job_run}")
+        logger.info("Processing job succeeded: %s", job_run)
         await job_run_service.set_status(
             job_run_num=job_run.job_run_num,
             job_def_id=job_run.job_def_id,
@@ -347,9 +404,10 @@ async def _process_job_run(
             status=JobStatus.SUCCEEDED,
         )
         await session.commit()
+        await _audit_job_run("job_run.finished", OUTCOME_SUCCESS, ids)
 
     except Exception as e:
-        logging.exception("Job processing failed: %s", job_run)
+        logger.exception("Job processing failed: %s", job_run)
         for segment_run in job_segment_runs:
             if segment_run.status in (JobSegmentRunStatus.QUEUED, JobSegmentRunStatus.RUNNING):
                 await job_segment_run_service.set_status(
@@ -358,13 +416,16 @@ async def _process_job_run(
                     segment_id=segment_run.segment_id, status=JobSegmentRunStatus.FAILED,
                 )
         await job_run_service.set_error(
-            job_run_num=job_run.job_run_num,
-            job_def_id=job_run.job_def_id,
-            route_id=job_run.route_id,
-            camera=job_run.camera,
+            **ids,
             error=str(e),
         )
-        await _audit_job_run("job_run.finished", OUTCOME_FAILURE, ids, message=error, error_code=error_code_of(e))
+        await _audit_job_run(
+            "job_run.finished",
+            OUTCOME_FAILURE,
+            ids,
+            message=str(e),
+            error_code=error_code_of(e),
+        )
 
 
 async def main():

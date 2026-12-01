@@ -37,6 +37,7 @@ from utilities.error_utilities import (
     summarize_segment_failures,
 )
 from utilities.logging_utilities import configure_logging
+from utilities.pipeline_metrics import measure_stage
 from utilities.timing_utilities import convert_milliseconds_to_timestamp
 
 
@@ -402,10 +403,11 @@ async def process_route(
         )
         await session.commit()
 
-        segments_to_download = await create_segments_for_route(
-            route_to_process,
-            segment_service,
-        )
+        with measure_stage(logger, "download.route_metadata", route_id=route_id):
+            segments_to_download = await create_segments_for_route(
+                route_to_process,
+                segment_service,
+            )
         segment_ids = [segment.segment_id for segment in segments_to_download]
         await session.commit()
 
@@ -431,10 +433,17 @@ async def process_route(
             try:
                 for attempt in range(1, SEGMENT_DOWNLOAD_MAX_ATTEMPTS + 1):
                     try:
-                        await _extract_single_segment(
-                            segment_path=f"{route_id}/{segment_id}",
-                            output_dir=data_dir / str(segment_id),
-                        )
+                        with measure_stage(
+                            logger,
+                            "download.replay_extract",
+                            route_id=route_id,
+                            segment_id=segment_id,
+                            attempt=attempt,
+                        ):
+                            await _extract_single_segment(
+                                segment_path=f"{route_id}/{segment_id}",
+                                output_dir=data_dir / str(segment_id),
+                            )
                     except Exception as error:
                         shutil.rmtree(
                             data_dir / str(segment_id),
