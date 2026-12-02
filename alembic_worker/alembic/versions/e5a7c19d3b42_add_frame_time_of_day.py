@@ -4,7 +4,7 @@ CS4273_S3_Ticket 2: store a day/night tag and the brightness it was based on
 for every image, so images can be filtered by time of day.
 
 Revision ID: e5a7c19d3b42
-Revises: d7f3b2e8a1c4
+Revises: e5b2d9c4a7f1
 Create Date: 2026-11-12
 
 """
@@ -16,7 +16,7 @@ import sqlalchemy as sa
 
 # revision identifiers, used by Alembic.
 revision: str = 'e5a7c19d3b42'
-down_revision: Union[str, Sequence[str], None] = 'd7f3b2e8a1c4'
+down_revision: Union[str, Sequence[str], None] = 'e5b2d9c4a7f1'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
