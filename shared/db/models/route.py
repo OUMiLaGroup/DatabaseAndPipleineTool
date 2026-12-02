@@ -74,3 +74,8 @@ class Route(Base):
         if not summary:
             return None
         return {"daytime": int(summary.get("daytime", 0)), "night_time": int(summary.get("night_time", 0))}
+
+    # status of the intersection labeling for this route, kept in meta by the intersection_worker
+    @property
+    def intersections(self) -> dict | None:
+        return (self.meta or {}).get("intersections")
