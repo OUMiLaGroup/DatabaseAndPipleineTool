@@ -5,7 +5,11 @@ import time
 from contextlib import contextmanager
 from typing import Iterator
 
-
+# The `measure_stage` context manager is designed to measure and log performance 
+# metrics for a specific stage of a pipeline. It captures the elapsed time, 
+# CPU usage, and peak memory usage during the execution of the code block 
+# it wraps. The context manager also logs whether the stage succeeded or 
+# failed based on whether an exception was raised.
 def _process_usage() -> tuple[float, float | None]:
     try:
         import resource
@@ -28,7 +32,10 @@ def _process_usage() -> tuple[float, float | None]:
     bytes_per_unit = 1 if sys.platform == "darwin" else 1024
     return cpu_seconds, peak_rss * bytes_per_unit / (1024 * 1024)
 
-
+# The `measure_stage` context manager is a utility for measuring the 
+# performance of a specific stage in a pipeline. It logs the elapsed time, 
+# CPU usage, and peak memory usage, along with any additional fields provided. 
+# It also handles exceptions, logging whether the stage succeeded or failed.
 @contextmanager
 def measure_stage(
     logger: logging.Logger,
