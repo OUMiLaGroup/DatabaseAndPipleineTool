@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import BigInteger, Index, Integer, DateTime, String, func, ForeignKeyConstraint, JSON
+from sqlalchemy import BigInteger, Index, Integer, DateTime, Float, String, func, ForeignKeyConstraint, JSON
 from sqlalchemy.orm import Mapped, mapped_column
 
 from db.base import Base
@@ -62,6 +62,18 @@ class Frame(Base):
         DateTime(timezone=True),
         server_default=func.now(),
         nullable=False,
+    )
+    # Day/night tag: "daytime", "night_time", or "unknown" if the image could not be read.
+    # Empty until the upload worker has tagged the image (see utilities/time_of_day.py).
+    time_of_day: Mapped[str | None] = mapped_column(
+        String(16),
+        nullable=True,
+        index=True,
+    )
+    # Average brightness (0-255) of the sky region that the day/night tag is based on
+    brightness: Mapped[float | None] = mapped_column(
+        Float,
+        nullable=True,
     )
     # intersection label set by the intersection_worker after upload:
     # signalized_intersection, unsignalized_intersection, non_intersection or unknown (no gps)
