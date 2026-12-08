@@ -43,4 +43,5 @@ class FrameUploaderService:
             artifact_id=artifact.artifact_id,
             role=ArtifactRole.FRAME_IMAGE
         )
+        return frame
         

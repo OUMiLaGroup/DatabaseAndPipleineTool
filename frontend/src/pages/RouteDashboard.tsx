@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useSyncExternalStore } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { listRoutes } from "../api/routes";
@@ -10,10 +10,13 @@ import { getStatusCfg } from "../utils/statusConfig";
 import { RouteCard } from "../components/route-dashboard/RouteCard";
 import { StatCard } from "../components/route-dashboard/StatCard";
 import { LiveDot } from "../components/route-dashboard/LiveDot";
+import { getConnectionStatus, subscribeToConnection } from "../utils/connectionStatus";
 import { ImportRouteButton } from "../components/route-dashboard/ImportRouteButton";
 import { createRoute } from "../api/routes";
 import { useQueryClient } from "@tanstack/react-query";
 import { ErrorNotice } from "../components/ErrorNotice";
+import { TIME_OF_DAY_LABELS } from "../utils/timeOfDay";
+import type { TimeOfDay } from "../api/types";
 type SortKey = "date" | "status" | "segments";
 
 export default function RouteDashboard() {
@@ -21,6 +24,8 @@ export default function RouteDashboard() {
   const queryClient = useQueryClient(); 
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("all");
+  // Day/night filter (S3 Ticket 2): all | daytime | night_time | mixed | untagged
+  const [timeFilter, setTimeFilter] = useState<string>("all");
   const [sortBy, setSortBy] = useState<SortKey>("date");
 
   // ── Queries with live polling ───────────────────────────────────────────────
@@ -59,7 +64,10 @@ export default function RouteDashboard() {
   const jobRuns = jobRunsQuery.data ?? [];
   const loading = routesQuery.isLoading;
   const error = routesQuery.error ?? null;
-  const isPolling = routesQuery.isFetching || segmentsQuery.isFetching || jobRunsQuery.isFetching;
+  const isFetching = routesQuery.isFetching || segmentsQuery.isFetching || jobRunsQuery.isFetching;
+  // LIVE stays on while connected and auto-updating, instead of flashing only during each fetch
+  const connection = useSyncExternalStore(subscribeToConnection, getConnectionStatus);
+  const isLive = connection.state === "online" && routesQuery.isSuccess && !routesQuery.isError;
 
   // ── Computed per-route maps ─────────────────────────────────────────────────
 
@@ -112,6 +120,7 @@ export default function RouteDashboard() {
     let list = routes.filter((r) => {
       if (q && !r.id.toLowerCase().includes(q)) return false;
       if (statusFilter !== "all" && r.status !== statusFilter) return false;
+      if (timeFilter === "untagged" ? r.timeOfDay !== null : timeFilter !== "all" && r.timeOfDay !== timeFilter) return false;
       return true;
     });
 
@@ -123,7 +132,7 @@ export default function RouteDashboard() {
       }
     });
     return list;
-  }, [routes, search, statusFilter, sortBy, segmentsByRoute]);
+  }, [routes, search, statusFilter, timeFilter, sortBy, segmentsByRoute]);
 
   return (
     <div style={{ paddingBottom: "var(--space-12)" }}>
@@ -137,7 +146,7 @@ export default function RouteDashboard() {
             Annotation pipeline overview
           </p>
         </div>
-        {isPolling && <LiveDot />}
+        {isLive && <LiveDot updating={isFetching} />}
       <ImportRouteButton
         onImport={async (routeId) => {
           try {
@@ -180,6 +189,13 @@ export default function RouteDashboard() {
           <option value="uploaded">Uploaded</option>
           <option value="failed">Failed</option>
         </select>
+        <select value={timeFilter} onChange={(e) => setTimeFilter(e.target.value)} aria-label="Filter by time of day" style={{ padding: "var(--space-2) var(--space-3)", border: "1px solid var(--border-subtle)", backgroundColor: "var(--bg-surface)", fontSize: "var(--text-sm)", color: "var(--text-primary)", outline: "none", cursor: "pointer" }}>
+          <option value="all">All Times of Day</option>
+          <option value="daytime">Daytime</option>
+          <option value="night_time">Night time</option>
+          <option value="mixed">Day + night</option>
+          <option value="untagged">Not tagged yet</option>
+        </select>
         <select value={sortBy} onChange={(e) => setSortBy(e.target.value as SortKey)} style={{ padding: "var(--space-2) var(--space-3)", border: "1px solid var(--border-subtle)", backgroundColor: "var(--bg-surface)", fontSize: "var(--text-sm)", color: "var(--text-primary)", outline: "none", cursor: "pointer" }}>
           <option value="date">Sort: Date</option>
           <option value="status">Sort: Status</option>
@@ -189,7 +205,7 @@ export default function RouteDashboard() {
 
       {/* Count */}
       <div style={{ fontSize: "10px", color: "var(--text-muted)", textTransform: "uppercase", letterSpacing: "0.09em", fontWeight: 600, marginBottom: "var(--space-4)" }}>
-        {loading ? "Loading…" : `${filtered.length} route${filtered.length !== 1 ? "s" : ""}${statusFilter !== "all" ? ` · ${getStatusCfg(statusFilter).label}` : ""}`}
+        {loading ? "Loading…" : `${filtered.length} route${filtered.length !== 1 ? "s" : ""}${statusFilter !== "all" ? ` · ${getStatusCfg(statusFilter).label}` : ""}${timeFilter !== "all" ? ` · ${timeFilter === "untagged" ? "Not tagged yet" : TIME_OF_DAY_LABELS[timeFilter as TimeOfDay]}` : ""}`}
       </div>
 
       {/* Error */}

@@ -1,3 +1,4 @@
+import asyncio
 import os
 from pathlib import Path
 import time
@@ -6,6 +7,7 @@ import zipfile
 
 from cvat_sdk.core.client import Client
 import docker
+import httpx
 from cvat_sdk.core.proxies.tasks import ResourceType, Task
 from cvat_sdk.models import TaskWriteRequest
 import cvat_sdk.auto_annotation as cvataa
@@ -16,13 +18,15 @@ from models.job_segment_run_dir import JobSegmentRunDir
 from services.errors import CVATActiveError, CVATRestartError, CVATUnavailableError
 from services.job_run_service import JobRunService
 from services.job_segment_run_import_service import JobSegmentRunImportService
-from utilities.cvat_utilities import create_cvat_client, labels_to_patched_requests, extract_ids_to_labels_for_coco_annotation_file
+from utilities.cvat_utilities import CVAT_HOST, create_cvat_client, labels_to_patched_requests, extract_ids_to_labels_for_coco_annotation_file
 from utilities.file_utilities import does_dir_exist, get_pngs_in_directory
 
 logger = logging.getLogger(__name__)
 
 CVAT_CONTAINER_NAME = "cvat_server"
 RESTART_TIMEOUT_SECONDS = 10
+# How long the health check waits for CVAT before calling it unreachable
+HEALTH_CHECK_TIMEOUT_SECONDS = 5.0
 ACTIVE_IMPORT_STATUSES: list[JobSegmentRunImportStatus] = [
     JobSegmentRunImportStatus.LOADING,
     JobSegmentRunImportStatus.REMOVING,
@@ -60,8 +64,27 @@ class CVATService:
 
         logger.info("Restarting %s container", CVAT_CONTAINER_NAME)
         started = time.monotonic()
-        self._restart_container()
+        # Run in a thread: a container restart takes seconds and would otherwise
+        # freeze the whole backend (every other request waits) until it finishes.
+        await asyncio.to_thread(self._restart_container)
         return time.monotonic() - started
+
+    async def check_reachable(self, transport: httpx.AsyncBaseTransport | None = None) -> tuple[bool, str | None]:
+        """Ask CVAT for its version info. Returns (reachable, problem description).
+
+        Used by the dashboard's automatic CVAT monitor (CS4273_S2_Ticket 8). Never raises.
+        """
+        url = f"{CVAT_HOST.rstrip('/')}/api/server/about"
+        try:
+            async with httpx.AsyncClient(timeout=HEALTH_CHECK_TIMEOUT_SECONDS, transport=transport) as client:
+                response = await client.get(url)
+        except httpx.TimeoutException:
+            return False, f"CVAT did not answer within {HEALTH_CHECK_TIMEOUT_SECONDS:g} seconds"
+        except httpx.HTTPError as e:
+            return False, f"Could not connect to CVAT: {type(e).__name__}"
+        if response.status_code != 200:
+            return False, f"CVAT answered with HTTP {response.status_code}"
+        return True, None
 
     def _restart_container(self) -> None:
         try:
