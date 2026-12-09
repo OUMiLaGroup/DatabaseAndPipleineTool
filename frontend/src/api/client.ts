@@ -101,18 +101,56 @@ async function toApiError(res: Response): Promise<ApiError> {
   });
 }
 
-export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
+/** A request with no answer after this long counts as a frozen backend (Ticket 8). */
+export const DEFAULT_TIMEOUT_MS = 20_000;
+
+export interface ApiFetchInit extends RequestInit {
+  /** Give up after this many milliseconds. Default DEFAULT_TIMEOUT_MS. */
+  timeoutMs?: number;
+}
+
+/** True when the error means the backend could not be reached at all (down, frozen, or a gateway error). */
+export function isConnectionError(err: unknown): boolean {
+  return err instanceof ApiError && (err.status === 0 || err.status === 502 || err.status === 503 || err.status === 504);
+}
+
+export async function apiFetch<T>(path: string, init?: ApiFetchInit): Promise<T> {
+  const { timeoutMs = DEFAULT_TIMEOUT_MS, ...fetchInit } = init ?? {};
+  // Abort when the caller cancels (React Query) or when the backend takes too long
+  const controller = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+  const callerSignal = fetchInit.signal;
+  const onCallerAbort = () => controller.abort();
+  if (callerSignal) {
+    if (callerSignal.aborted) controller.abort();
+    else callerSignal.addEventListener("abort", onCallerAbort, { once: true });
+  }
+
   let res: Response;
   try {
     res = await fetch(`${API_BASE}${path}`, {
-      headers: { "Content-Type": "application/json", ...init?.headers },
-      ...init,
+      headers: { "Content-Type": "application/json", ...fetchInit.headers },
+      ...fetchInit,
+      signal: controller.signal,
     });
   } catch (err) {
+    if (timedOut) {
+      throw new ApiError(0, `The backend did not respond within ${Math.round(timeoutMs / 1000)} seconds.`, {
+        code: "BACKEND_TIMEOUT",
+        hint: "The backend may be frozen. The dashboard will keep retrying; if it does not recover, run: docker compose restart backend",
+      });
+    }
     // Request cancelled by React Query / the caller: not an error to report
     if (err instanceof DOMException && err.name === "AbortError") throw err;
     // fetch only throws for network-level failures: backend down, CORS, DNS...
     throw new ApiError(0, `Could not reach the backend at ${API_BASE || window.location.origin}.`);
+  } finally {
+    clearTimeout(timer);
+    callerSignal?.removeEventListener("abort", onCallerAbort);
   }
   if (!res.ok) {
     throw await toApiError(res);

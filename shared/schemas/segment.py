@@ -33,6 +33,8 @@ class SegmentResponse(BaseModel):
     created_at: datetime
     # Why the segment failed to download/upload
     error: str | None = None
+    # Day/night summary (S3 Ticket 2): daytime, night_time, mixed, or None if not tagged yet
+    time_of_day: str | None = None
 
 class SegmentJobImportResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)

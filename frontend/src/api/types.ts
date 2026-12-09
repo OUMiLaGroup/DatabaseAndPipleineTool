@@ -35,6 +35,13 @@ export interface DownloadRetry {
 }
 
 
+// Day/night tag (CS4273_S3_Ticket 2)
+export type TimeOfDay = "daytime" | "night_time" | "mixed";
+export interface TimeOfDayCounts {
+  daytime: number;
+  night_time: number;
+}
+
 export interface RouteResponse {
   route_id: string;
   file_path: string | null;
@@ -42,6 +49,9 @@ export interface RouteResponse {
   created_at: string;
   download_error?: { code: string; message: string } | null;
   download_retry?: DownloadRetry | null;
+  error?: string | null;
+  time_of_day?: TimeOfDay | null;
+  time_of_day_counts?: TimeOfDayCounts | null;
 }
 
 export interface SegmentResponse {
@@ -53,6 +63,7 @@ export interface SegmentResponse {
   created_at: string;
   frame_count?: number;
   error?: string | null;
+  time_of_day?: TimeOfDay | null;
 }
 
 export interface JobRunResponse {
@@ -78,6 +89,11 @@ export interface Route {
   status: RouteStatus;
   downloadError?: string | null;
   downloadRetry: DownloadRetry | null;
+  /** Why the route failed, or a warning such as "some segments failed". */
+  error: string | null;
+  /** Majority day/night tag of the route's images; null until tagged. */
+  timeOfDay: TimeOfDay | null;
+  timeOfDayCounts: TimeOfDayCounts | null;
 }
 
 export interface Segment {
@@ -91,6 +107,8 @@ export interface Segment {
   annotationCount: number;
   /** Why the segment failed to download/upload. */
   error: string | null;
+  /** Majority day/night tag of the segment's images; null until tagged. */
+  timeOfDay: TimeOfDay | null;
 }
 
 export interface JobRun {
@@ -230,6 +248,9 @@ export function mapRoute(r: RouteResponse): Route {
     status: r.status,
     downloadError: r.download_error?.message ?? null,
     downloadRetry: r.download_retry ?? null,
+    error: r.error ?? null,
+    timeOfDay: r.time_of_day ?? null,
+    timeOfDayCounts: r.time_of_day_counts ?? null,
   };
 }
 
@@ -256,6 +277,7 @@ export function mapSegment(s: SegmentResponse): Segment {
 
     annotationCount: 0,
     error: s.error ?? null,
+    timeOfDay: s.time_of_day ?? null,
   };
 }
 

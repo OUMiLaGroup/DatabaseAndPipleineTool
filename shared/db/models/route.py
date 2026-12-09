@@ -62,6 +62,19 @@ class Route(Base):
     def download_retry(self) -> dict | None:
         return (self.meta or {}).get("download_retry")
 
+    @property
+    def time_of_day(self) -> str | None:
+        """Majority day/night label for the route: daytime, night_time, mixed, or None if not tagged yet."""
+        return ((self.meta or {}).get("time_of_day") or {}).get("label")
+
+    @property
+    def time_of_day_counts(self) -> dict | None:
+        """How many images were tagged daytime / night_time, e.g. {"daytime": 790, "night_time": 4}."""
+        summary = (self.meta or {}).get("time_of_day")
+        if not summary:
+            return None
+        return {"daytime": int(summary.get("daytime", 0)), "night_time": int(summary.get("night_time", 0))}
+
     # status of the intersection labeling for this route, kept in meta by the intersection_worker
     @property
     def intersections(self) -> dict | None:

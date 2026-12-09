@@ -1,6 +1,6 @@
 import { NavLink } from "react-router-dom";
 import { Route, BriefcaseBusiness, History } from "lucide-react";
-import RefreshCvatButton from "./RefreshCvatButton";
+import CvatStatus from "./CvatStatus";
 import milaLogo from "../assets/mila_logo.png";
 
 const navItems = [
@@ -52,7 +52,7 @@ export default function TopBar() {
 
       {/* Right-side actions */}
       <div className="ml-auto flex items-center">
-        <RefreshCvatButton />
+        <CvatStatus />
       </div>
     </header>
   );

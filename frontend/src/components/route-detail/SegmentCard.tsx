@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { TimeOfDayBadge } from "../TimeOfDayBadge";
 import type { Segment } from "../../api/types";
 import { formatOffset, formatDuration } from "../../utils/formatters";
 import { SegmentThumbnail } from "./SegmentThumbnail";
@@ -38,6 +39,9 @@ export function SegmentCard({
           <span style={{ fontFamily: "var(--font-mono)", fontSize: "var(--text-lg)", fontWeight: 700, color: "var(--text-on-inverse)", lineHeight: 1, letterSpacing: "-0.02em", textShadow: "0 1px 4px var(--overlay-thumbnail-dark)" }}>
             {String(segment.index).padStart(2, "0")}
           </span>
+        </div>
+        <div style={{ position: "absolute", top: "var(--space-2)", right: "var(--space-2)" }}>
+          <TimeOfDayBadge timeOfDay={segment.timeOfDay} />
         </div>
         <div style={{ position: "absolute", bottom: "var(--space-2)", left: "var(--space-2)" }}>
           <SegStatusBadge status={segment.status} />

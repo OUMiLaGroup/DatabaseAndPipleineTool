@@ -11,7 +11,7 @@ from cvat_annotation_functions.cvat_detection_loader import (
     load_builtin_cvat_detection_plugins,
 )
 from cvat_annotation_functions.cvat_detection_registry import build_cvat_detection_from_key
-from db.enums import ArtifactKind, CameraType, JobSegmentRunStatus, JobStatus, JobType
+from db.enums import ArtifactKind, CameraType, CameraType, JobSegmentRunStatus, JobStatus, JobType
 from depth_config import DepthConfig
 from db.models.job_definition import JobDefinition
 from db.models.job_run import JobRun
@@ -172,6 +172,7 @@ async def create_job_segment_runs_for_job_run(
 
 
 async def process_job_segment_run(
+    job_definition: JobDefinition,
     job_run_num: int,
     job_def_id: int,
     route_id: str,
@@ -294,7 +295,7 @@ async def process_job_segment_run(
         return None
 
     except Exception as e:
-        logger.exception("Failed to process %s: %s", label, e)
+        logger.exception("Failed to process job segment run %s", label)
         if job_segment_run is not None:
             await job_segment_run_service.set_status(
                 **ids,
@@ -302,7 +303,9 @@ async def process_job_segment_run(
                 error=str(e),
             )
             await session.commit()
-        if job_type == JobType.DEPTH:
+        else:
+            await session.rollback()
+        if job_definition.type == JobType.DEPTH:
             raise RuntimeError(f"Depth segment {segment_id} failed: {e}") from e
         return str(e)
     finally:
@@ -323,20 +326,26 @@ async def _process_job_run(
     artifact_service: ArtifactService,
     session: AsyncSession,
 ):
+    # Copy plain IDs because loading the session may roll back after a failure.
+    ids = {
+        "job_run_num": job_run.job_run_num,
+        "job_def_id": job_run.job_def_id,
+        "route_id": job_run.route_id,
+        "camera": job_run.camera,
+    }
+    
     logger.info("Processing job %s", job_run)
-    ids = dict(
-        job_run_num=job_run.job_run_num,
-        job_def_id=job_run.job_def_id,
-        route_id=job_run.route_id,
-        camera=job_run.camera,
-    )
     job_segment_runs = []
     try:
         job_definition = await job_definition_service.get_job_definition(
-            job_def_id=job_run.job_def_id
+            job_def_id=ids["job_def_id"]
         )
         if job_definition is None:
             raise ValueError(f"Could not find job definition {job_run.job_def_id}")
+
+        implementation_key = job_definition.implementation_key
+        config = job_definition.config
+        
         if job_definition.type == JobType.DEPTH:
             if job_definition.implementation_key != "depth_anything_3":
                 raise ValueError("Unsupported depth implementation; use depth_anything_3.")
@@ -358,6 +367,7 @@ async def _process_job_run(
         failures: dict[int, str] = {}
         for segment_id in segment_ids:
             error = await process_job_segment_run(
+                job_definition=job_definition,
                 **ids,
                 segment_id=segment_id,
                 job_type=job_definition.type,
@@ -373,16 +383,19 @@ async def _process_job_run(
             )
             if error is not None:
                 failures[segment_id] = error
+            if error is not None:
+                failures[segment_id] = error
 
         incomplete = [
             s.segment_id for s in job_segment_runs
             if s.status != JobSegmentRunStatus.SUCCEEDED or s.artifact_id is None
         ]
         if incomplete:
-            error = (
-                f"Annotation incomplete for segments {incomplete}. "
-                "Export is unavailable until these segments are successfully processed. "
-                "Completed annotations were preserved."
+            failure_details = f" Segment errors: {failures}" if failures else ""
+            await job_run_service.set_error(
+                job_run_num=job_run.job_run_num, job_def_id=job_run.job_def_id,
+                route_id=job_run.route_id, camera=job_run.camera,
+                error=f"Annotation incomplete for segments {incomplete}.{failure_details} Export is unavailable until these segments are successfully processed. Completed annotations were preserved.",
             )
             await job_run_service.set_error(**ids, error=error)
             await session.commit()
@@ -415,18 +428,22 @@ async def _process_job_run(
                     route_id=segment_run.route_id, camera=segment_run.camera,
                     segment_id=segment_run.segment_id, status=JobSegmentRunStatus.FAILED,
                 )
+        error = str(e)
         await job_run_service.set_error(
-            **ids,
-            error=str(e),
+            job_run_num=job_run.job_run_num,
+            job_def_id=job_run.job_def_id,
+            route_id=job_run.route_id,
+            camera=job_run.camera,
+            error=error,
         )
+        await session.commit()
         await _audit_job_run(
             "job_run.finished",
             OUTCOME_FAILURE,
             ids,
-            message=str(e),
+            message=error,
             error_code=error_code_of(e),
         )
-
 
 async def main():
     logger.info("Starting cvat_worker")

@@ -24,6 +24,7 @@ from services.route_service import RouteService, RouteStatus
 from services.segment_service import SegmentService
 from services.artifact_service import ArtifactService
 from services.segment_artifact_service import SegmentArtifactService
+from services.time_of_day_service import TimeOfDayService
 from utilities.camera_type_utilities import folder_name_to_camera_type
 from utilities.directory_utilities import does_directory_have_more_than_n_items, get_subdirectories
 from utilities.file_utilities import get_pngs_in_directory
@@ -113,6 +114,7 @@ async def upload_segment(
     artifact_service: ArtifactService,
     segment_artifact_service: SegmentArtifactService,
     session: AsyncSession,
+    time_of_day_service: TimeOfDayService | None = None,
 ):
     logger.info("Uploading segment %s", segment)
     minio_service = MinioService()
@@ -130,13 +132,22 @@ async def upload_segment(
         ):
             for image_path in image_paths:
                 frame_number = int(image_path.name.split(".")[0])
-                await frame_uploader_service.create_frame(
+                frame = await frame_uploader_service.create_frame(
                     segment=segment,
                     camera_view=camera_view,
                     frame_number=frame_number,
                     frame_path=image_path
                 )
-                await session.commit()
+                if time_of_day_service is not None and frame is not None:
+                # Day/night tag (S3 Ticket 2); never fails the upload
+                await time_of_day_service.tag_frame_from_file(frame, image_path)
+            await session.commit()
+
+    if time_of_day_service is not None:
+        summary = await time_of_day_service.refresh_segment_summary(segment.route_id, segment.segment_id)
+        await time_of_day_service.refresh_route_summary(segment.route_id)
+        await session.commit()
+        logger.info("Day/night for segment %s: %s", segment, summary)
 
     # upload logs
     log_path = segment_path / "logs.json"
@@ -177,6 +188,7 @@ async def _process_segment(
     artifact_service: ArtifactService,
     segment_artifact_service: SegmentArtifactService,
     session: AsyncSession,
+    time_of_day_service: TimeOfDayService | None = None,
 ):
     # Plain IDs: still usable if the session is rolled back after a failure
     route_id = segment.route_id
@@ -211,7 +223,8 @@ async def _process_segment(
             frame_uploader_service=frame_uploader_service,
             artifact_service=artifact_service,
             segment_artifact_service=segment_artifact_service,
-            session=session
+            session=session,
+            time_of_day_service=time_of_day_service,
         )
 
         logger.info("Deleting data files for %s", label)
@@ -317,6 +330,21 @@ async def are_all_segments_for_route_processed(route: Route, segment_service: Se
     return all(segment.status not in IN_PROGRESS_SEGMENT_STATUSES for segment in segments_for_route)
 
 
+async def _tag_one_older_segment(time_of_day_service: TimeOfDayService, session: AsyncSession) -> bool:
+    """Tag one already-uploaded segment as day/night. Returns True if a segment was tagged."""
+    try:
+        tagged = await time_of_day_service.tag_next_untagged_segment()
+        await session.commit()
+    except Exception:
+        logger.exception("Day/night tagging of an older segment failed; will retry later")
+        await session.rollback()
+        return False
+    if tagged is not None:
+        logger.info("Day/night tagged older segment %s/%s", tagged[0], tagged[1])
+        return True
+    return False
+
+
 async def main():
     logger.info("Creating DB engine")
     engine = create_async_engine(build_database_url(), pool_pre_ping=True)
@@ -348,6 +376,11 @@ async def main():
                 frame_artifact_service=frame_artifact_service,
                 artifact_service=artifact_service
             )
+            time_of_day_service = TimeOfDayService(
+                frame_service=frame_service,
+                segment_service=segment_service,
+                route_service=route_service,
+            )
 
             await _mark_stale_uploading_segments_as_failed(
                 route_service=route_service,
@@ -361,6 +394,9 @@ async def main():
                 if segment_to_process is None:
                     logger.debug("No segments found...")
                     await session.rollback()
+                    # While idle, tag images of routes uploaded before day/night tagging existed
+                    if await _tag_one_older_segment(time_of_day_service, session):
+                        continue
                     await asyncio.sleep(POLL_INTERVAL_SECONDS)
                     continue
 
@@ -371,7 +407,8 @@ async def main():
                     frame_uploader_service=frame_uploader_service,
                     artifact_service=artifact_service,
                     segment_artifact_service=segment_artifact_service,
-                    session=session
+                    session=session,
+                    time_of_day_service=time_of_day_service,
                 )
     finally:
         await engine.dispose()

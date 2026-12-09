@@ -83,6 +83,19 @@ class SegmentService:
         segment.segment_meta = segment_meta
         return await self._segment_repository.save(segment)
 
+    async def set_time_of_day_summary(self, route_id: str, segment_id: int, summary: dict | None) -> Segment:
+        """Store the day/night summary in segment_meta without touching other keys."""
+        segment = await self._segment_repository.get_by_id(route_id, segment_id)
+        if segment is None:
+            raise SegmentNotFoundError(route_id, segment_id)
+        meta = dict(segment.segment_meta or {})
+        if summary is None:
+            meta.pop("time_of_day", None)
+        else:
+            meta["time_of_day"] = summary
+        segment.segment_meta = meta
+        return await self._segment_repository.save(segment)
+
     async def delete_segment(self, route_id: str, segment_id: int) -> None:
         segment = await self._segment_repository.get_by_id(route_id, segment_id)
         if segment is None:

@@ -6,6 +6,7 @@ import { StatusBadge } from "./StatusBadge";
 import { UploadBar } from "./UploadBar";
 import { deleteRoute } from "../../api/routes";
 import { FailureReason } from "../FailureReason";
+import { TimeOfDayBadge } from "../TimeOfDayBadge";
 
 export function RouteCard({
   route,
@@ -65,6 +66,9 @@ export function RouteCard({
       {/* Thumbnail */}
       <div style={{ position: "relative", height: "140px", overflow: "hidden", flexShrink: 0 }}>
         <RouteThumbnail route={route} hovered={hovered} />
+        <div style={{ position: "absolute", top: "var(--space-2)", left: "var(--space-2)" }}>
+          <TimeOfDayBadge timeOfDay={route.timeOfDay} counts={route.timeOfDayCounts} />
+        </div>
         {hovered && (
           <button
             onClick={handleDelete}
