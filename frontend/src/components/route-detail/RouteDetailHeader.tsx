@@ -80,10 +80,17 @@ export function RouteDetailHeader({
         ← Routes
       </button>
       {(route.downloadError || route.status === "failed") && (
-        <p role="alert" style={{ color: "var(--accent-alert)", fontSize: "var(--text-sm)", lineHeight: 1.5 }}>
-          {route.downloadError || "This route failed before detailed errors were recorded. Check the worker logs or retry it."}
-          {" To retry, delete the failed route and import it again after fixing the cause."}
-        </p>
+        <div role="alert" style={{ color: "var(--accent-alert)", fontSize: "var(--text-sm)", lineHeight: 1.5 }}>
+          <FailureReason
+            text={route.downloadError || "This route failed before detailed errors were recorded. Check the worker logs or retry it."}
+            tone="alert"
+            dark
+            variant="block"
+          />
+          <p style={{ margin: "var(--space-2) 0 0" }}>
+            To retry, delete the failed route and import it again after fixing the cause.
+          </p>
+        </div>
       )}
       {route.downloadRetry && route.status === "downloading" && (
         <p role="status" aria-live="polite">
@@ -136,12 +143,6 @@ export function RouteDetailHeader({
           View activity →
         </Link>
       </div>
-
-      {route.error && (
-        <div style={{ marginBottom: "var(--space-4)" }}>
-          <FailureReason text={route.error} tone={route.status === "failed" ? "alert" : "warning"} dark variant="block" />
-        </div>
-      )}
 
       <div style={{ display: "flex", flexWrap: "wrap", border: "1px solid var(--border-on-inverse-faint)", marginBottom: "var(--space-4)" }}>
         <DarkStatCell label="Segments"  value={segments.length} />

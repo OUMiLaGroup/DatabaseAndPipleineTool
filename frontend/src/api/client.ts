@@ -120,6 +120,13 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
   if (res.status === 204 || res.headers.get("content-length") === "0") {
     return undefined as T;
   }
+  const contentType = res.headers.get("content-type");
+  if (contentType && !contentType.toLowerCase().includes("json")) {
+    throw new ApiError(res.status, "The backend returned a non-JSON response to an API request.", {
+      code: "INVALID_API_RESPONSE",
+      hint: "Check that VITE_API_URL points to the FastAPI backend and that the backend is running.",
+    });
+  }
   return res.json() as Promise<T>;
 }
 

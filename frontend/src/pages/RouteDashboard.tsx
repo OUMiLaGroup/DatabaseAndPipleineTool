@@ -54,11 +54,14 @@ export default function RouteDashboard() {
     },
   });
 
-  const routes = routesQuery.data ?? [];
-  const segments = segmentsQuery.data ?? [];
-  const jobRuns = jobRunsQuery.data ?? [];
+  const routes = useMemo(() => routesQuery.data ?? [], [routesQuery.data]);
+  const segments = useMemo(() => segmentsQuery.data ?? [], [segmentsQuery.data]);
+  const jobRuns = useMemo(() => jobRunsQuery.data ?? [], [jobRunsQuery.data]);
   const loading = routesQuery.isLoading;
   const error = routesQuery.error ?? null;
+  const routeDataUnavailable = Boolean(error && routesQuery.data === undefined);
+  const segmentDataUnavailable = Boolean(segmentsQuery.error && segmentsQuery.data === undefined);
+  const jobRunDataUnavailable = Boolean(jobRunsQuery.error && jobRunsQuery.data === undefined);
   const isPolling = routesQuery.isFetching || segmentsQuery.isFetching || jobRunsQuery.isFetching;
 
   // ── Computed per-route maps ─────────────────────────────────────────────────
@@ -109,7 +112,7 @@ export default function RouteDashboard() {
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    let list = routes.filter((r) => {
+    const list = routes.filter((r) => {
       if (q && !r.id.toLowerCase().includes(q)) return false;
       if (statusFilter !== "all" && r.status !== statusFilter) return false;
       return true;
@@ -153,25 +156,34 @@ export default function RouteDashboard() {
 
       {/* Stat strip */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(100px, 1fr))", gap: "1px", backgroundColor: "var(--border-subtle)", border: "1px solid var(--border-subtle)", marginBottom: "var(--space-5)" }}>
-        <StatCard label="Total Routes"  value={loading ? "…" : stats.total} />
-        <StatCard label="Segments"      value={loading ? "…" : stats.totalSegments} />
-        <StatCard label="Uploaded"      value={loading ? "…" : `${stats.overallPct}%`} />
-        <StatCard label="Pending"       value={loading ? "…" : stats.pending} />
-        <StatCard label="In Progress"   value={loading ? "…" : stats.inProgress}  accentColor={stats.inProgress  > 0 ? "var(--accent-caution)" : undefined} />
-        <StatCard label="Completed"     value={loading ? "…" : stats.completed}   accentColor={stats.completed   > 0 ? "var(--accent-go)"      : undefined} />
-        <StatCard label="Failed"        value={loading ? "…" : stats.failed}      accentColor={stats.failed      > 0 ? "var(--accent-alert)"   : undefined} />
+        <StatCard label="Total Routes" value={loading ? "…" : routeDataUnavailable ? "—" : stats.total} />
+        <StatCard label="Segments" value={segmentsQuery.isLoading ? "…" : segmentDataUnavailable ? "—" : stats.totalSegments} />
+        <StatCard label="Segments Uploaded" value={segmentsQuery.isLoading ? "…" : segmentDataUnavailable ? "—" : `${stats.overallPct}%`} />
+        <StatCard label="Pending" value={loading ? "…" : routeDataUnavailable ? "—" : stats.pending} />
+        <StatCard
+          label="In Progress"
+          value={loading || jobRunsQuery.isLoading ? "…" : routeDataUnavailable || jobRunDataUnavailable ? "—" : stats.inProgress}
+          accentColor={stats.inProgress > 0 ? "var(--accent-caution)" : undefined}
+        />
+        <StatCard
+          label="Completed"
+          value={loading || jobRunsQuery.isLoading ? "…" : routeDataUnavailable || jobRunDataUnavailable ? "—" : stats.completed}
+          accentColor={stats.completed > 0 ? "var(--accent-go)" : undefined}
+        />
+        <StatCard label="Failed" value={loading ? "…" : routeDataUnavailable ? "—" : stats.failed} accentColor={stats.failed > 0 ? "var(--accent-alert)" : undefined} />
       </div>
 
       {/* Filter bar */}
       <div style={{ display: "flex", gap: "var(--space-2)", marginBottom: "var(--space-4)", flexWrap: "wrap" }}>
         <input
           type="search"
+          aria-label="Search route ID"
           placeholder="Search route ID…"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           style={{ flex: 1, minWidth: "200px", padding: "var(--space-2) var(--space-3)", border: "1px solid var(--border-subtle)", backgroundColor: "var(--bg-surface)", fontFamily: "var(--font-mono)", fontSize: "var(--text-sm)", color: "var(--text-primary)", outline: "none" }}
         />
-        <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ padding: "var(--space-2) var(--space-3)", border: "1px solid var(--border-subtle)", backgroundColor: "var(--bg-surface)", fontSize: "var(--text-sm)", color: "var(--text-primary)", outline: "none", cursor: "pointer" }}>
+        <select aria-label="Filter routes by status" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} style={{ padding: "var(--space-2) var(--space-3)", border: "1px solid var(--border-subtle)", backgroundColor: "var(--bg-surface)", fontSize: "var(--text-sm)", color: "var(--text-primary)", outline: "none", cursor: "pointer" }}>
           <option value="all">All Statuses</option>
           <option value="download queue">Queued</option>
           <option value="downloading">Downloading</option>
@@ -180,7 +192,7 @@ export default function RouteDashboard() {
           <option value="uploaded">Uploaded</option>
           <option value="failed">Failed</option>
         </select>
-        <select value={sortBy} onChange={(e) => setSortBy(e.target.value as SortKey)} style={{ padding: "var(--space-2) var(--space-3)", border: "1px solid var(--border-subtle)", backgroundColor: "var(--bg-surface)", fontSize: "var(--text-sm)", color: "var(--text-primary)", outline: "none", cursor: "pointer" }}>
+        <select aria-label="Sort routes" value={sortBy} onChange={(e) => setSortBy(e.target.value as SortKey)} style={{ padding: "var(--space-2) var(--space-3)", border: "1px solid var(--border-subtle)", backgroundColor: "var(--bg-surface)", fontSize: "var(--text-sm)", color: "var(--text-primary)", outline: "none", cursor: "pointer" }}>
           <option value="date">Sort: Date</option>
           <option value="status">Sort: Status</option>
           <option value="segments">Sort: Segments</option>
@@ -189,13 +201,29 @@ export default function RouteDashboard() {
 
       {/* Count */}
       <div style={{ fontSize: "10px", color: "var(--text-muted)", textTransform: "uppercase", letterSpacing: "0.09em", fontWeight: 600, marginBottom: "var(--space-4)" }}>
-        {loading ? "Loading…" : `${filtered.length} route${filtered.length !== 1 ? "s" : ""}${statusFilter !== "all" ? ` · ${getStatusCfg(statusFilter).label}` : ""}`}
+        {loading ? "Loading…" : routeDataUnavailable ? "Routes unavailable" : `${filtered.length} route${filtered.length !== 1 ? "s" : ""}${statusFilter !== "all" ? ` · ${getStatusCfg(statusFilter).label}` : ""}`}
       </div>
 
       {/* Error */}
       {error != null && (
         <div style={{ marginBottom: "var(--space-4)" }}>
-          <ErrorNotice error={error} title="Could not load routes" />
+          <ErrorNotice error={error} title={routesQuery.data !== undefined ? "Could not refresh routes" : "Could not load routes"} />
+        </div>
+      )}
+      {segmentsQuery.error != null && (
+        <div style={{ marginBottom: "var(--space-4)" }}>
+          <ErrorNotice
+            error={segmentsQuery.error}
+            title={segmentsQuery.data !== undefined ? "Could not refresh segment status" : "Could not load segment status"}
+          />
+        </div>
+      )}
+      {jobRunsQuery.error != null && (
+        <div style={{ marginBottom: "var(--space-4)" }}>
+          <ErrorNotice
+            error={jobRunsQuery.error}
+            title={jobRunsQuery.data !== undefined ? "Could not refresh annotation job status" : "Could not load annotation job status"}
+          />
         </div>
       )}
 
@@ -209,10 +237,10 @@ export default function RouteDashboard() {
       )}
 
       {/* Grid */}
-      {!loading && !error && (
+      {!loading && (routesQuery.data !== undefined || !error) && (
         filtered.length === 0 ? (
           <div style={{ padding: "var(--space-12)", textAlign: "center", color: "var(--text-muted)", border: "1px dashed var(--border-subtle)", fontFamily: "var(--font-mono)", fontSize: "var(--text-sm)" }}>
-            No routes match your filters.
+            {routes.length === 0 ? "No routes yet. Import a route to get started." : "No routes match your filters."}
           </div>
         ) : (
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(300px, 1fr))", gap: "var(--space-4)" }}>
