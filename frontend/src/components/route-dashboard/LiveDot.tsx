@@ -1,6 +1,11 @@
-export function LiveDot() {
+/**
+ * Shows the page is updating itself automatically (Ticket 8). It stays on while
+ * the dashboard is connected; the dot pulses briefly while new data is loading.
+ */
+export function LiveDot({ updating = false }: { updating?: boolean }) {
   return (
     <span
+      title="This page updates automatically"
       style={{
         display: "inline-flex",
         alignItems: "center",
@@ -11,6 +16,7 @@ export function LiveDot() {
       }}
     >
       <span
+        className={updating ? "animate-pulse" : undefined}
         style={{
           width: "5px",
           height: "5px",

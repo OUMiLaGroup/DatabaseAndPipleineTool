@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, Integer, DateTime, func, ForeignKey, JSON 
+from sqlalchemy import CheckConstraint, Integer, DateTime, String, func, ForeignKey, JSON
 from sqlalchemy.orm import Mapped, mapped_column
 
 from db.base import Base
@@ -46,6 +46,16 @@ class Segment(Base):
         server_default=func.now(),
         nullable=False,
     )
+    # Why this segment failed (or a warning, e.g. some segments failed). Shown in the UI.
+    error: Mapped[str | None] = mapped_column(
+        String,
+        nullable=True,
+    )
+
+    @property
+    def time_of_day(self) -> str | None:
+        """Majority day/night label for this segment: daytime, night_time, mixed, or None if not tagged yet."""
+        return ((self.segment_meta or {}).get("time_of_day") or {}).get("label")
 
     def __repr__(self):
         return f"Segment({self.route_id}, {self.segment_id}, {self.status})"

@@ -42,9 +42,19 @@ interface Props {
   jobRunNum: number;
   camera: string;
   jobSucceeded: boolean;
+  companionDepth?: { jobDefId: number; jobRunNum: number; camera: string };
+  // only export frames with these intersection labels (null/undefined exports every frame)
+  intersectionTypes?: string[] | null;
 }
 
-export function ExportJobRunButton({ routeId, jobDefId, jobRunNum, camera, jobSucceeded }: Props) {
+// this compares two intersection filters (null and [] both mean "all frames")
+function sameIntersectionFilter(a: string[] | null | undefined, b: string[] | null | undefined): boolean {
+  const left = [...(a ?? [])].sort().join(",");
+  const right = [...(b ?? [])].sort().join(",");
+  return left === right;
+}
+
+export function ExportJobRunButton({ routeId, jobDefId, jobRunNum, camera, jobSucceeded, companionDepth, intersectionTypes }: Props) {
   if (!camera) return null;
   const queryClient = useQueryClient();
   const queryKey = ["dataset-exports", routeId];
@@ -62,11 +72,13 @@ export function ExportJobRunButton({ routeId, jobDefId, jobRunNum, camera, jobSu
   const existing = useMemo(
     () =>
       allExports.find((e) =>
-        e.jobRuns.some(
+        e.jobRuns.length === (companionDepth ? 2 : 1) && e.jobRuns.some(
           (jr) => jr.jobDefId === jobDefId && jr.jobRunNum === jobRunNum && jr.camera === camera,
-        ),
+        ) && (!companionDepth || e.jobRuns.some((jr) => jr.jobDefId === companionDepth.jobDefId && jr.jobRunNum === companionDepth.jobRunNum && jr.camera === companionDepth.camera))
+          // an export made with a different intersection filter is a different export
+          && sameIntersectionFilter(e.intersectionTypes, intersectionTypes),
       ) ?? null,
-    [allExports, jobDefId, jobRunNum, camera],
+    [allExports, jobDefId, jobRunNum, camera, companionDepth, intersectionTypes],
   );
 
   const createMutation = useMutation({
@@ -74,12 +86,14 @@ export function ExportJobRunButton({ routeId, jobDefId, jobRunNum, camera, jobSu
       createDatasetExport({
         routeId,
         cameraViews: [camera],
-        jobRuns: [{ jobDefId, jobRunNum, camera }],
+        jobRuns: [{ jobDefId, jobRunNum, camera }, ...(companionDepth ? [companionDepth] : [])],
+        intersectionTypes: intersectionTypes ?? null,
       }),
     onSuccess: (newExport) => {
       queryClient.setQueryData<DatasetExport[]>(queryKey, (old = []) => [...old, newExport]);
       queryClient.invalidateQueries({ queryKey });
     },
+    meta: { errorTitle: "Could not start dataset export" },
   });
 
   const retryMutation = useMutation({
@@ -88,7 +102,8 @@ export function ExportJobRunButton({ routeId, jobDefId, jobRunNum, camera, jobSu
       return createDatasetExport({
         routeId,
         cameraViews: [camera],
-        jobRuns: [{ jobDefId, jobRunNum, camera }],
+        jobRuns: [{ jobDefId, jobRunNum, camera }, ...(companionDepth ? [companionDepth] : [])],
+        intersectionTypes: intersectionTypes ?? null,
       });
     },
     onSuccess: (newExport) => {
@@ -98,6 +113,7 @@ export function ExportJobRunButton({ routeId, jobDefId, jobRunNum, camera, jobSu
       ]);
       queryClient.invalidateQueries({ queryKey });
     },
+    meta: { errorTitle: "Could not retry dataset export" },
   });
 
   const isPending = createMutation.isPending || retryMutation.isPending;
@@ -126,7 +142,7 @@ export function ExportJobRunButton({ routeId, jobDefId, jobRunNum, camera, jobSu
         style={style}
         title="Download export zip"
       >
-        {label}
+        {companionDepth ? "Download + depth ↓" : label}
       </a>
     );
   }
@@ -143,7 +159,7 @@ export function ExportJobRunButton({ routeId, jobDefId, jobRunNum, camera, jobSu
         else if (isRetry) retryMutation.mutate();
       }}
       style={style}
-      title={state === "unavailable" ? "Job run must succeed before exporting" : undefined}
+      title={state === "unavailable" ? "Job run must succeed before exporting" : intersectionTypes?.length ? `Exports only frames labeled: ${intersectionTypes.join(", ")}` : undefined}
     >
       {state === "exporting" && (
         <span
@@ -157,7 +173,7 @@ export function ExportJobRunButton({ routeId, jobDefId, jobRunNum, camera, jobSu
           }}
         />
       )}
-      {label}
+      {companionDepth && state === "export" ? "Export + depth" : label}
     </button>
   );
 }

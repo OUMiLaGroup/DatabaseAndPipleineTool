@@ -2,3 +2,6 @@
 [tool.ruff]
 src = ["backend", "shared"]
 exclude = ["tests"]
+
+[tool.pytest.ini_options]
+pythonpath = ["shared"]

@@ -28,11 +28,30 @@ export const ROUTE_TERMINAL_STATUSES: RouteStatus[] = ["uploaded", "failed"];
 export const SEGMENT_TERMINAL_STATUSES: SegmentStatus[] = ["uploaded", "failed"];
 export const JOB_TERMINAL_STATUSES: JobStatus[] = ["succeeded", "failed", "cancelled"];
 
+export interface DownloadRetry {
+  segment_id: number;
+  attempt: number;
+  max_attempts: number;
+}
+
+
+// Day/night tag (CS4273_S3_Ticket 2)
+export type TimeOfDay = "daytime" | "night_time" | "mixed";
+export interface TimeOfDayCounts {
+  daytime: number;
+  night_time: number;
+}
+
 export interface RouteResponse {
   route_id: string;
   file_path: string | null;
   status: RouteStatus;
   created_at: string;
+  download_error?: { code: string; message: string } | null;
+  download_retry?: DownloadRetry | null;
+  error?: string | null;
+  time_of_day?: TimeOfDay | null;
+  time_of_day_counts?: TimeOfDayCounts | null;
 }
 
 export interface SegmentResponse {
@@ -43,6 +62,8 @@ export interface SegmentResponse {
   end_time: string;
   created_at: string;
   frame_count?: number;
+  error?: string | null;
+  time_of_day?: TimeOfDay | null;
 }
 
 export interface JobRunResponse {
@@ -66,6 +87,13 @@ export interface Route {
   filePath: string | null;
   createdAt: string;
   status: RouteStatus;
+  downloadError?: string | null;
+  downloadRetry: DownloadRetry | null;
+  /** Why the route failed, or a warning such as "some segments failed". */
+  error: string | null;
+  /** Majority day/night tag of the route's images; null until tagged. */
+  timeOfDay: TimeOfDay | null;
+  timeOfDayCounts: TimeOfDayCounts | null;
 }
 
 export interface Segment {
@@ -77,6 +105,10 @@ export interface Segment {
   frameCount: number;
   status: SegmentStatus;
   annotationCount: number;
+  /** Why the segment failed to download/upload. */
+  error: string | null;
+  /** Majority day/night tag of the segment's images; null until tagged. */
+  timeOfDay: TimeOfDay | null;
 }
 
 export interface JobRun {
@@ -101,6 +133,7 @@ export interface JobSegmentRunResponse {
   camera: string;
   segment_id: number;
   status: JobSegmentRunStatus;
+  error?: string | null;
 }
 
 export interface JobSegmentRun {
@@ -110,6 +143,8 @@ export interface JobSegmentRun {
   camera: string;
   segmentId: number;
   status: JobSegmentRunStatus;
+  /** Why this segment failed during the job run. */
+  error: string | null;
 }
 
 // ─── CVAT Import Types ───────────────────────────────────────────────────────
@@ -173,7 +208,7 @@ export function mapCvatImport(r: CvatImportResponse): CvatImport {
 
 // ─── Job Definition Types ────────────────────────────────────────────────────
 
-export type JobType = "object_detection" | "lane_detection" | "segmentation";
+export type JobType = "object_detection" | "lane_detection" | "segmentation" | "depth";
 
 export interface JobDefinitionResponse {
   job_def_id: number;
@@ -211,6 +246,11 @@ export function mapRoute(r: RouteResponse): Route {
     filePath: r.file_path,
     createdAt: r.created_at,
     status: r.status,
+    downloadError: r.download_error?.message ?? null,
+    downloadRetry: r.download_retry ?? null,
+    error: r.error ?? null,
+    timeOfDay: r.time_of_day ?? null,
+    timeOfDayCounts: r.time_of_day_counts ?? null,
   };
 }
 
@@ -236,6 +276,8 @@ export function mapSegment(s: SegmentResponse): Segment {
     status: s.status,
 
     annotationCount: 0,
+    error: s.error ?? null,
+    timeOfDay: s.time_of_day ?? null,
   };
 }
 
@@ -274,5 +316,6 @@ export function mapJobSegmentRun(j: JobSegmentRunResponse): JobSegmentRun {
     camera: j.camera,
     segmentId: j.segment_id,
     status: j.status,
+    error: j.error ?? null,
   };
 }
