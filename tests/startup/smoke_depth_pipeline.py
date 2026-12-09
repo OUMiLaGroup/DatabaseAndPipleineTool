@@ -50,11 +50,27 @@ async def verify():
                                        get_artifact=AsyncMock(side_effect=lambda artifact_id: artifacts[artifact_id]))
     segment_service = SimpleNamespace(get_segment=AsyncMock(return_value=SimpleNamespace()))
     runs = SimpleNamespace(set_status=AsyncMock(side_effect=set_status),
+                           get_job_segment_run=AsyncMock(return_value=row),
                            get_segments_by_job_run=AsyncMock(return_value=[row]))
     downloader = SimpleNamespace(download_segment_frames=AsyncMock(side_effect=download_segment_frames))
     try:
-        await worker.process_job_segment_run(definition, row, runs, downloader, segment_service,
-                                              artifact_service, None, storage, AsyncMock())
+        await worker.process_job_segment_run(
+            job_definition=definition,
+            job_run_num=row.job_run_num,
+            job_def_id=row.job_def_id,
+            route_id=row.route_id,
+            camera=row.camera,
+            segment_id=row.segment_id,
+            implementation_key=definition.implementation_key,
+            config=definition.config,
+            job_segment_run_service=runs,
+            segment_artifact_download_service=downloader,
+            segment_service=segment_service,
+            artifact_service=artifact_service,
+            cvat_service=None,
+            minio_service=storage,
+            session=AsyncMock(),
+        )
         assert row.status == JobSegmentRunStatus.SUCCEEDED
         assert artifacts[row.artifact_id].kind == ArtifactKind.ZIP
         spec = importlib.util.spec_from_file_location("depth_export_worker", "/depth_export_main.py")
